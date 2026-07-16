@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html>
+<body scroll="no" style="overflow: hidden">
+
+
+<div id="container"></div>
+<script type="module">
+    import * as d3 from "https://cdn.jsdelivr.net/npm/d3@7/+esm";
+
+
+    /**
+     *  Variables that control how the application behaves. They are feature flags
+     */
+    //var interactable = document.getElementById("interactable").checked;
+    //var collapsing = document.getElementById("collapsing").checked;
+    //var stepzoom = document.getElementById("stepzoom").checked;
+    //document.querySelector('#collapsing').addEventListener('click', changeCollapsing);
+    //document.querySelector('#interactable').addEventListener('click', changeInteractable);
+    //document.querySelector('#stepzoom').addEventListener('click', changeStepZoom);
+
+
+    const data = await d3.json("https://raw.githubusercontent.com/Chuckleluckle/Sunburst_MA_JSON/refs/heads/main/study_7.json");             //load data
+    const width = 1800*1;
+    const height = width-950;
+    const radius = width / 23;
+
+
+    const color = d3.scaleOrdinal(d3.quantize(d3.interpolateSinebow, data.children.length + 1));
+    const hierarchy = d3.hierarchy(data)
+        .sum(d => d.value)
+        .sort((a, b) => b.value - a.value);
+    const root = d3.partition()
+        .size([2 * Math.PI, hierarchy.height + 1])
+        (hierarchy);
+    root.each(d => {
+        d.initial = {           //set initial values for returning to original state
+            x0: d.x0,
+            x1: d.x1,
+            y0: d.y0,
+            y1: d.y1
+        };
+        d.current = d; // Set the initial current position
+    });
+
+    // Create the arc generator.
+    const arc = d3.arc()
+        .startAngle(d => d.x0)
+        .endAngle(d => d.x1)
+        .padAngle(d => Math.min((d.x1 - d.x0) / 2, 0.01))
+        .padRadius(radius * 1.5)
+        .innerRadius(d => d.y0 * radius)
+        .outerRadius(d => Math.max(d.y0 * radius, d.y1 * radius - 1))
+
+    // Create the SVG container.
+    const svg = d3.create("svg")
+        .attr("viewBox", [-width / 2, -height / 2, width, width])
+        .style("font", "10px sans-serif");
+
+    // Append the arcs.
+    const path = svg.append("g")
+        .selectAll("path")
+        .data(root.descendants().slice(1))
+        .join("path")
+        .attr("fill", d => {
+            while (d.depth > 1) d = d.parent;
+            return color(d.data.name);
+        })
+        .attr("fill-opacity", d => arcVisible(d.current) ? (d.children ? 0.6 : 0.4) : 0)
+        .attr("pointer-events", d => arcVisible(d.current) ? "auto" : "none")
+
+        .attr("d", d => arc(d.current));
+
+    // Make them clickable if they have children.
+    path.filter(d => d.children)
+        .style("cursor", "pointer")
+        .on("click", clicked);
+
+    const format = d3.format(",d");
+    path.append("title")
+        .text(d => `${d.ancestors().map(d => d.data.name).reverse().join("/")}\n${format(d.value)}`);
+
+    const label = svg.append("g")
+        .attr("pointer-events", "none")
+        .attr("text-anchor", "middle")
+        .style("user-select", "none")
+        .selectAll("text")
+        .data(root.descendants().slice(1))
+        .join("text")
+        .attr("dy", "0.35em")
+        .attr("fill-opacity", d => +labelVisible(d.current))
+        .attr("transform", d => labelTransform(d.current))
+        .text(d => d.data.name);
+
+    const parent = svg.append("circle")
+        .datum(root)
+        .attr("r", radius)
+        .attr("fill", "none")
+        .attr("pointer-events", "all")
+        ;//.on("click", clicked);
+
+    // Handle zoom on click.
+    function clicked(event, clicked) {
+        return
+        //////////////////////////HANDLE CLICKED SECTION/////////////////////////////////////////
+
+        clicked.target = {
+            x0: clicked.x1 - (clicked.x1 - clicked.x0) / 2 - Math.PI / 2,
+            x1: clicked.x1 - (clicked.x1 - clicked.x0) / 2 + Math.PI / 2,
+            y0: clicked.y0,
+            y1: clicked.y1
+        };
+        /*
+        scale all children of clicked section recursively
+         */
+        scaleChildren(clicked, clicked.target);
+
+
+        //////////////////////////HANDLE SAME DEPTH SECTIONS/////////////////////////////////////////
+
+        //Handle sections on the same depth as the clicked one
+        const sameDepthSections = root.descendants().filter(d => d.depth === clicked.depth && d !== clicked);
+
+        //Sort sections so that the first section is the next right one.
+        sameDepthSections.sort((a, b) => {
+            const aDist = (a.x0 >= clicked.x1) ? a.x0 - clicked.x1 : (2 * Math.PI + a.x0 - clicked.x1);
+            const bDist = (b.x0 >= clicked.x1) ? b.x0 - clicked.x1 : (2 * Math.PI + b.x0 - clicked.x1);
+            return aDist - bDist;
+        });
+
+        let predecessor_x1 = clicked.x1
+        let predecessor_new_x1 = clicked.target.x1
+
+        sameDepthSections.forEach(section => {
+
+
+            if(section.x0 === null){
+                return
+            }
+            let old_space = 2 * Math.PI - (clicked.x1 - clicked.x0);
+            let new_space = Math.PI;
+            let ratio = new_space / old_space;
+
+
+            let original_gap_size = (section.x0 - predecessor_x1) ;//% (2 * Math.PI);
+
+
+            let new_x0 = 1000
+            let new_x1 = 1000
+            if(original_gap_size < -0.0001){  //Notwendig, da manchmal die gapsize falsch als 0.000000001 berechnet wird
+                original_gap_size = 2 * Math.PI + original_gap_size;
+            }
+            original_gap_size = (Math.round(original_gap_size * 100) / 100) === 0 ? 0 : original_gap_size;
+
+
+
+            if (original_gap_size === 0) {  //TODO OVERHAUL 3 IF CLAUSES BELOW AND USE INDEX AND ALSO FIX THAT SHIT
+                new_x0 = predecessor_new_x1 % (2 * Math.PI);        //Base case
+                if (predecessor_new_x1 >= 2 * Math.PI && predecessor_x1 <= 2 * Math.PI) { //Falls pred x1 im Uhrzeigersinn über 12 gegangen
+                    new_x0 = predecessor_new_x1
+                }
+                if (predecessor_new_x1 <= 2 * Math.PI && predecessor_x1 >= 2 * Math.PI) { //Falls pred x1 im Uhrzeigersinn über 12 gegangen
+                    new_x0 = predecessor_new_x1 - (2 * Math.PI);
+                }
+                if (predecessor_new_x1 >= 2 * Math.PI && predecessor_x1 <= 2 * Math.PI && section.x0 === 0) { //Falls pred x1 im Uhrzeigersinn über 12 gegangen
+                    new_x0 = predecessor_new_x1 - (2 * Math.PI);
+                }
+
+                if (predecessor_new_x1 >= Math.PI && section.x0 === 0){
+                    new_x0 = predecessor_new_x1 - (2 * Math.PI);
+                }
+                let angularWidth = (section.x1 >= section.x0) ? (section.x1 - section.x0) : (2 * Math.PI - section.x0 + section.x1);
+
+                // Apply the ratio to get the scaled width
+                new_x1 = (new_x0 + angularWidth * ratio) % (2 * Math.PI);
+
+                if (new_x1 < new_x0) {
+                    new_x1 += 2 * Math.PI;  // Normalize x1 to be in a single sweep with x0
+                }
+
+
+
+
+            } else {
+                new_x0 = (predecessor_new_x1 + original_gap_size * ratio) % (2 * Math.PI);        //Base case
+                if (predecessor_new_x1 + original_gap_size*ratio >= 2 * Math.PI && predecessor_x1 + original_gap_size <= 2 * Math.PI) { //Falls pred x1 im Uhrzeigersinn über 12 gegangen
+                    new_x0 = predecessor_new_x1 + original_gap_size * ratio;
+                }
+                if (predecessor_new_x1 + original_gap_size*ratio <= 2 * Math.PI && predecessor_x1 + original_gap_size >= 2 * Math.PI) { //Falls pred x1 im Uhrzeigersinn über 12 gegangen
+                    new_x0 = predecessor_new_x1 + original_gap_size*ratio;
+                    if(section.x0 === 0){
+                        new_x0 = (2*Math.PI - (predecessor_new_x1 + original_gap_size*ratio)) * -1
+                    }
+                }
+                if (predecessor_new_x1 + original_gap_size*ratio >= 2 * Math.PI && predecessor_x1 + original_gap_size <= 2 * Math.PI && section.x0 == 0) { //Falls pred x1 im Uhrzeigersinn über 12 gegangen
+                    new_x0 = predecessor_new_x1 + original_gap_size * ratio - (2 * Math.PI);
+                }
+
+
+                //Handle x1
+                let angularWidth = (section.x1 >= section.x0) ? (section.x1 - section.x0) : (2 * Math.PI - section.x0 + section.x1);
+
+                // Apply the ratio to get the scaled width
+                new_x1 = (predecessor_new_x1 + angularWidth * ratio + original_gap_size*ratio) % (2 * Math.PI);
+                if (new_x1 < new_x0) {
+                    new_x1 += 2 * Math.PI;  // Normalize x1 to be in a single sweep with x0
+                }
+                if (new_x0 < 0 && section.x0 == 0 && new_x1 > Math.PI) { //Check if section goes over 12 o clock completely
+                    new_x1 -= 2*Math.PI;
+                }
+            }
+            predecessor_x1 = section.x1
+
+
+
+            predecessor_new_x1 = new_x1;
+            section.target = {
+                x0: new_x0,
+                x1: new_x1,
+                y0: section.y0,
+                y1: section.y1
+            }
+            scaleChildren(section, section.target);
+        });
+
+
+        //////////////////////////HANDLE PARENT SECTIONS/////////////////////////////////////////
+
+        let currentDepth = clicked.depth - 1;
+        while (currentDepth > 0) {
+            const parents = root.descendants().filter(d => d.depth === currentDepth);
+            parents.forEach((section, index) => {//Handle section with children first
+                if (section.children) {
+                    section.target = {
+                        x0: section.children[0].target.x0,
+                        x1: section.children[section.children.length - 1].target.x1,
+                        y0: section.y0,
+                        y1: section.y1
+                    }
+                }
+            });
+
+
+
+            parents.forEach((section, index) => {//Handle section without children
+                if (!section.children) {
+                    let previous_with_children = parents[(((index-1) % parents.length) +parents.length) % parents.length]
+                    let new_x0 = previous_with_children.target.x1
+                    if (section.x0 === 0 && previous_with_children.x1 - 2*Math.PI <= 0.00001){
+                        new_x0 = previous_with_children.target.x1-2*Math.PI
+                    }
+                    let next_index_with_children = (index+1) % (parents.length)  //Index of the next section that has children
+                    let sections_until_children_counter = 0  //Number of sections without children until a section with children
+                    while(!parents[next_index_with_children].children){ //Finds the index of the net section that has children
+                        sections_until_children_counter++;
+                        next_index_with_children++;
+                        next_index_with_children = next_index_with_children % (parents.length)
+                    }
+                    let next_with_children = parents[next_index_with_children]
+                    let old_space = next_with_children.x0 - previous_with_children.x1;
+                    if (parents[next_index_with_children % (parents.length)].x0 < previous_with_children.x1){//MAYBE TRASH CHECK LATER
+                        old_space = 2*Math.PI -previous_with_children.x1 - parents[next_index_with_children % (parents.length)].x0;
+                    }
+
+                    let new_space = next_with_children.target.x0 - previous_with_children.target.x1;
+                    if (next_with_children.target.x0 < previous_with_children.target.x1){//MAYBE TRASH CHECK LATER
+                        new_space = 2*Math.PI - (previous_with_children.target.x1 - next_with_children.target.x0);
+                    }
+
+                    let ratio = Math.abs(new_space / old_space); //Absolute because values can be negative
+                    let angularWidth = (section.x1 >= section.x0) ? (section.x1 - section.x0) : (2 * Math.PI - section.x0 + section.x1);
+
+                    // Apply the ratio to get the scaled width
+                    let new_x1 = (new_x0 + angularWidth * ratio);
+
+
+                    section.target = {
+                        x0: new_x0,
+                        x1: new_x1,
+                        y0: section.y0,
+                        y1: section.y1
+                    }
+                }
+            });
+            currentDepth = currentDepth - 1;
+        }
+
+
+
+
+
+        if (clicked.depth === 0) {
+            root.each(elem => {
+                elem.target = {
+                    x0: elem.initial.x0,
+                    x1: elem.initial.x1,
+                    y0: elem.initial.y0,
+                    y1: elem.initial.y1
+                }
+            });
+        }
+
+
+        const t = svg.transition().duration(750);
+        // Transition the data on all arcs, even the ones that aren’t visible,
+        // so that if this transition is interrupted, entering arcs will start
+        // the next transition from the desired position.
+        path.transition(t)
+            .tween("data", d => {
+                const i = d3.interpolate(d.current, d.target);
+                return t => d.current = i(t);
+            })
+            .filter(function (d) {
+                return +this.getAttribute("fill-opacity") || arcVisible(d.target);
+            })
+            .attr("fill-opacity", d => arcVisible(d.target) ? (d.children ? 0.6 : 0.4) : 0)
+            .attr("pointer-events", d => arcVisible(d.target) ? "auto" : "none")
+
+            .attrTween("d", d => () => arc(d.current));
+
+        label.filter(function (d) {
+            return +this.getAttribute("fill-opacity") || labelVisible(d.target);
+        }).transition(t)
+            .attr("fill-opacity", d => +labelVisible(d.target))
+            .attrTween("transform", d => () => labelTransform(d.current));
+
+    }
+
+
+    function scaleChildren(node, parentTarget) {
+        // Calculate the angular width of the parent in its target range.
+        const parentWidth = parentTarget.x1 - parentTarget.x0;
+
+        node.children?.forEach(child => {
+            // Scale each child's position within the parent’s target range.
+            child.target = {
+                x0: parentTarget.x0 + ((child.x0 - node.x0) / (node.x1 - node.x0)) * parentWidth,
+                x1: parentTarget.x0 + ((child.x1 - node.x0) / (node.x1 - node.x0)) * parentWidth,
+                y0: child.y0,  // Maintain the radial depth.
+                y1: child.y1
+            };
+
+            // Recursively apply the same transformation for children of this child.
+            scaleChildren(child, child.target);
+        });
+    }
+
+
+    function arcVisible(d) {
+        return d.y1 <= 100 && d.y0 >= 1 && d.x1 > d.x0;
+    }
+
+    function labelVisible(d) {
+        return d.y1 <= 100 && d.y0 >= 1 && (d.y1 - d.y0) * (d.x1 - d.x0) > 0.03;
+    }
+
+    function labelTransform(d) {
+        const x = (d.x0 + d.x1) / 2 * 180 / Math.PI;
+        const y = (d.y0 + d.y1) / 2 * radius;
+        return `rotate(${x - 90}) translate(${y},0) rotate(${x < 180 ? 0 : 180})`;
+    }
+
+    // Append the SVG element.
+    container.append(svg.node());
+</script>
+</body>
+</html>
